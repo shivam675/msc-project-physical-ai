@@ -1,0 +1,11 @@
+fastapi
+uvicorn[standard]
+pybullet
+numpy
+pydantic
+opencv-python
+pillow
+python-multipart
+pytest
+httpx
+
