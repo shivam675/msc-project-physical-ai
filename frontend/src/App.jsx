@@ -1,15 +1,16 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { api } from "./api/client.js";
 import { connectSimulationSocket } from "./api/websocket.js";
-import { CameraView } from "./components/CameraView.jsx";
 import { CommandBox } from "./components/CommandBox.jsx";
 import { ExecutionLog } from "./components/ExecutionLog.jsx";
 import { Header } from "./components/Header.jsx";
 import { ObjectPanel } from "./components/ObjectPanel.jsx";
 import { PathPreview } from "./components/PathPreview.jsx";
 import { PlanPanel } from "./components/PlanPanel.jsx";
+import { RobotScene } from "./components/RobotScene.jsx";
 import { SimControls } from "./components/SimControls.jsx";
+import { homeEndEffector } from "./utils/sceneState.js";
 
 const examples = [
   "Stack the red block on the blue cylinder",
@@ -19,41 +20,60 @@ const examples = [
   "Clear the table",
 ];
 
+const defaultCinematicLights = {
+  key: true,
+  rim: true,
+  fill: true,
+  glow: true,
+};
+
 export default function App() {
   const [worldState, setWorldState] = useState(null);
+  const [objects, setObjects] = useState([]);
+  const [selectedObjectId, setSelectedObjectId] = useState(null);
   const [commandText, setCommandText] = useState(examples[0]);
   const [currentPlan, setCurrentPlan] = useState(null);
   const [parsed, setParsed] = useState(null);
   const [activeStepIndex, setActiveStepIndex] = useState(null);
   const [logs, setLogs] = useState([]);
   const [cameraView, setCameraView] = useState("main");
+  const [cinematicLights, setCinematicLights] = useState(defaultCinematicLights);
+  const [ikDebugEnabled, setIkDebugEnabled] = useState(false);
   const [isConnected, setIsConnected] = useState(false);
   const [isPlanning, setIsPlanning] = useState(false);
   const [isExecuting, setIsExecuting] = useState(false);
   const [error, setError] = useState("");
+  const objectsRef = useRef([]);
 
+  const robot = worldState?.robot;
+  const execution = worldState?.execution;
   const status = useMemo(() => {
-    if (error) return "Error";
-    if (isExecuting || worldState?.execution?.active) return "Executing";
+    if (error || worldState?.last_error) return "Error";
+    if (isExecuting || execution?.active) return "Executing";
     if (isPlanning) return "Planning";
     if (currentPlan) return "Ready";
     return "Idle";
-  }, [currentPlan, error, isExecuting, isPlanning, worldState]);
+  }, [currentPlan, error, execution?.active, isExecuting, isPlanning, worldState?.last_error]);
 
   useEffect(() => {
-    api.world().then(setWorldState).catch((err) => setError(err.message));
+    api.world()
+      .then((world) => applyWorldState(world))
+      .catch((err) => setError(err.message));
+
     const socket = connectSimulationSocket((event) => {
       setIsConnected(true);
       if (event.type === "world_update") {
-        setWorldState(event.world);
-        setIsExecuting(Boolean(event.world.execution.active));
-        setActiveStepIndex(event.world.execution.step_index);
+        applyWorldState(event.world);
         return;
       }
-      if (event.type?.startsWith("execution")) {
-        setLogs((items) => [{ ...event, at: new Date().toLocaleTimeString() }, ...items].slice(0, 80));
+      if (event.type?.startsWith("execution") || event.type?.startsWith("sim") || event.type === "scene_randomized") {
+        addLog(event.type, event.message || event.step_name, event.task_id, event.step_index);
       }
-      if (event.type === "execution_completed" || event.type === "execution_failed") {
+      if (event.type === "execution_failed") {
+        setError(event.message || "Execution failed.");
+        setIsExecuting(false);
+      }
+      if (event.type === "execution_completed") {
         setIsExecuting(false);
       }
     });
@@ -62,11 +82,21 @@ export default function App() {
     return () => socket.close();
   }, []);
 
+  function applyWorldState(world) {
+    setWorldState(world);
+    setObjectsSynced(world.objects || []);
+    setActiveStepIndex(world.execution?.step_index ?? null);
+    setIsExecuting(Boolean(world.execution?.active));
+    if (world.last_error) {
+      setError(world.last_error);
+    }
+  }
+
   async function handlePlan() {
     setError("");
     setIsPlanning(true);
     try {
-      const data = await api.plan(commandText);
+      const data = await api.plan(commandText, objectsRef.current, currentRobotState());
       if (!data.ok) {
         setError(data.error);
         setCurrentPlan(null);
@@ -74,7 +104,7 @@ export default function App() {
       }
       setParsed(data.parsed);
       setCurrentPlan({ task_id: data.task_id, ...data.plan });
-      setLogs((items) => [{ type: "plan_generated", message: "Plan generated", at: new Date().toLocaleTimeString() }, ...items]);
+      addLog("plan_generated", "Plan generated", data.task_id);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -104,7 +134,7 @@ export default function App() {
     setCurrentPlan(null);
     setParsed(null);
     const world = await api.world();
-    setWorldState(world);
+    applyWorldState(world);
   }
 
   async function handleRandomize() {
@@ -113,15 +143,69 @@ export default function App() {
     setCurrentPlan(null);
     setParsed(null);
     const world = await api.world();
-    setWorldState(world);
+    applyWorldState(world);
+  }
+
+  function addLog(type, message, taskId = currentPlan?.task_id, stepIndex = null) {
+    setLogs((items) => [{ type, message, task_id: taskId, step_index: stepIndex, at: new Date().toLocaleTimeString() }, ...items].slice(0, 80));
+  }
+
+  function setObjectsSynced(nextObjects) {
+    objectsRef.current = nextObjects;
+    setObjects(nextObjects);
+  }
+
+  function currentRobotState() {
+    return robot || {
+      status: isExecuting ? "executing" : "idle",
+      end_effector_position: homeEndEffector,
+      holding_object_id: null,
+    };
+  }
+
+  function toggleCinematicLight(lightId) {
+    setCinematicLights((lights) => ({
+      ...lights,
+      [lightId]: !lights[lightId],
+    }));
   }
 
   return (
     <div className="app-shell">
       <Header status={status} isConnected={isConnected} />
       <main className="workspace">
-        <section className="camera-region">
-          <CameraView cameraView={cameraView} setCameraView={setCameraView} />
+        <section className="sim-region">
+          <section className="camera-region">
+            <div className="panel scene-panel">
+              <div className="panel-header">
+                <div className="title-row">
+                  <h2>PyBullet-Truth Simulator</h2>
+                </div>
+                <div className="segmented" aria-label="Camera view">
+                  <button className={cameraView === "main" ? "active" : ""} onClick={() => setCameraView("main")}>Main</button>
+                  <button className={cameraView === "top" ? "active" : ""} onClick={() => setCameraView("top")}>Top</button>
+                </div>
+              </div>
+              <RobotScene
+                objects={objects}
+                plan={currentPlan}
+                activeStepIndex={activeStepIndex}
+                endEffector={robot?.end_effector_position || homeEndEffector}
+                gripperOpen={robot?.gripper_open ?? true}
+                jointPositions={robot?.joint_positions || {}}
+                selectedObjectId={selectedObjectId}
+                onSelectObject={setSelectedObjectId}
+                cameraView={cameraView}
+                onCameraView={setCameraView}
+                cinematicLights={cinematicLights}
+                debugEnabled={ikDebugEnabled}
+                debugState={worldState}
+              />
+            </div>
+          </section>
+          <section className="path-region">
+            <PathPreview worldState={worldState} path={currentPlan?.path_preview || []} activeStepIndex={activeStepIndex} />
+          </section>
         </section>
         <aside className="command-region">
           <CommandBox
@@ -137,12 +221,18 @@ export default function App() {
           />
           <PlanPanel parsed={parsed} plan={currentPlan} activeStepIndex={activeStepIndex} />
         </aside>
-        <section className="path-region">
-          <PathPreview worldState={worldState} path={currentPlan?.path_preview || []} activeStepIndex={activeStepIndex} />
-        </section>
         <aside className="object-region">
-          <ObjectPanel objects={worldState?.objects || []} robot={worldState?.robot} />
-          <SimControls onReset={handleReset} onRandomize={handleRandomize} cameraView={cameraView} setCameraView={setCameraView} />
+          <ObjectPanel objects={objects} robot={robot} />
+          <SimControls
+            onReset={handleReset}
+            onRandomize={handleRandomize}
+            cameraView={cameraView}
+            setCameraView={setCameraView}
+            cinematicLights={cinematicLights}
+            onToggleLight={toggleCinematicLight}
+            ikDebugEnabled={ikDebugEnabled}
+            onToggleIkDebug={() => setIkDebugEnabled((enabled) => !enabled)}
+          />
         </aside>
         <section className="log-region">
           <ExecutionLog logs={logs} />
@@ -151,4 +241,3 @@ export default function App() {
     </div>
   );
 }
-

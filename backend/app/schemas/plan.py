@@ -22,4 +22,4 @@ class TaskPlan(BaseModel):
     intent: str
     steps: list[PrimitiveStep]
     path_preview: list[PathWaypoint] = Field(default_factory=list)
-
+    planner_notes: list[str] = Field(default_factory=list)

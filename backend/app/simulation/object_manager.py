@@ -105,6 +105,73 @@ class ObjectManager:
             "graspable": True,
         }
 
+    def replace_objects(self, objects: list[SceneObject]) -> None:
+        for body_id in self.body_ids.values():
+            p.removeBody(body_id, physicsClientId=self.client_id)
+        self.body_ids.clear()
+        self.metadata.clear()
+        for obj in objects:
+            body_id = self._create_body(obj)
+            self.body_ids[obj.id] = body_id
+            self.metadata[obj.id] = {
+                "id": obj.id,
+                "label": obj.label,
+                "type": obj.type,
+                "color": obj.color,
+                "size": obj.size,
+                "graspable": obj.graspable,
+            }
+
+    def _create_body(self, obj: SceneObject) -> int:
+        rgba = COLOR_RGBA.get(obj.color, (0.7, 0.75, 0.8, 1.0))
+        if obj.type == "box":
+            visual = p.createVisualShape(
+                p.GEOM_BOX,
+                halfExtents=[obj.size[0] / 2, obj.size[1] / 2, obj.size[2] / 2],
+                rgbaColor=rgba,
+                physicsClientId=self.client_id,
+            )
+            collision = p.createCollisionShape(
+                p.GEOM_BOX,
+                halfExtents=[obj.size[0] / 2, obj.size[1] / 2, obj.size[2] / 2],
+                physicsClientId=self.client_id,
+            )
+        elif obj.type == "cylinder":
+            visual = p.createVisualShape(
+                p.GEOM_CYLINDER,
+                radius=obj.size[0] / 2,
+                length=obj.size[2],
+                rgbaColor=rgba,
+                physicsClientId=self.client_id,
+            )
+            collision = p.createCollisionShape(
+                p.GEOM_CYLINDER,
+                radius=obj.size[0] / 2,
+                height=obj.size[2],
+                physicsClientId=self.client_id,
+            )
+        else:
+            radius = obj.size[0] / 2
+            visual = p.createVisualShape(
+                p.GEOM_SPHERE,
+                radius=radius,
+                rgbaColor=rgba,
+                physicsClientId=self.client_id,
+            )
+            collision = p.createCollisionShape(
+                p.GEOM_SPHERE,
+                radius=radius,
+                physicsClientId=self.client_id,
+            )
+        return p.createMultiBody(
+            baseMass=0.08,
+            baseCollisionShapeIndex=collision,
+            baseVisualShapeIndex=visual,
+            basePosition=obj.position,
+            baseOrientation=obj.orientation,
+            physicsClientId=self.client_id,
+        )
+
     def randomize(self) -> None:
         positions: list[tuple[float, float]] = []
         for obj_id in self.body_ids:
@@ -150,6 +217,14 @@ class ObjectManager:
 
     def body_id_for(self, obj_id: str) -> int | None:
         return self.body_ids.get(obj_id)
+
+    def set_object_dynamic(self, obj_id: str, dynamic: bool) -> None:
+        body_id = self.body_ids.get(obj_id)
+        if body_id is None:
+            return
+        p.changeDynamics(body_id, -1, mass=0.08 if dynamic else 0.0, physicsClientId=self.client_id)
+        if not dynamic:
+            p.resetBaseVelocity(body_id, [0, 0, 0], [0, 0, 0], physicsClientId=self.client_id)
 
     def set_object_pose(self, obj_id: str, position: tuple[float, float, float]) -> None:
         body_id = self.body_ids.get(obj_id)

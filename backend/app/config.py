@@ -1,8 +1,10 @@
 from pathlib import Path
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
+PROJECT_ROOT = ROOT_DIR.parent
 ASSET_DIR = ROOT_DIR / "assets"
-UR5_URDF_PATH = ASSET_DIR / "robots" / "ur5" / "ur5.urdf"
+ROBOTIC_PARTS_DIR = PROJECT_ROOT / "frontend" / "public" / "robotic_parts"
+UR5_URDF_PATH = ROBOTIC_PARTS_DIR / "ur_description" / "urdf" / "ur5.urdf"
 
 SERVICE_NAME = "voice-to-kinematics-backend"
 
@@ -34,4 +36,3 @@ REACH_Z_MIN = TABLE_Z + 0.02
 REACH_Z_MAX = 1.35
 
 GRASP_DISTANCE_THRESHOLD = 0.07
-

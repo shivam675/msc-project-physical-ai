@@ -1,5 +1,6 @@
 import os
 import time
+from pathlib import Path
 
 import pybullet as p
 import pybullet_data
@@ -26,6 +27,7 @@ class PyBulletWorld:
         mode = p.GUI if os.environ.get("PYBULLET_GUI") == "1" else p.DIRECT
         self.client_id = p.connect(mode)
         p.setAdditionalSearchPath(pybullet_data.getDataPath(), physicsClientId=self.client_id)
+        p.setAdditionalSearchPath(str(config.ROBOTIC_PARTS_DIR), physicsClientId=self.client_id)
         p.setGravity(0, 0, -9.81, physicsClientId=self.client_id)
         p.setTimeStep(1 / config.SIM_HZ, physicsClientId=self.client_id)
         self.reset()
@@ -35,7 +37,7 @@ class PyBulletWorld:
         p.resetSimulation(physicsClientId=self.client_id)
         p.setGravity(0, 0, -9.81, physicsClientId=self.client_id)
         p.setTimeStep(1 / config.SIM_HZ, physicsClientId=self.client_id)
-        p.loadURDF("plane.urdf", physicsClientId=self.client_id)
+        p.loadURDF(str(Path(pybullet_data.getDataPath()) / "plane.urdf"), physicsClientId=self.client_id)
         self._create_table()
         self.robot_id = p.loadURDF(
             str(config.UR5_URDF_PATH),
@@ -82,18 +84,25 @@ class PyBulletWorld:
 
     def get_world_state(self, execution: ExecutionState | None = None) -> WorldState:
         assert self.object_manager is not None and self.robot is not None
+        end_effector_position, end_effector_orientation = self.robot.get_end_effector_pose()
         return WorldState(
             objects=self.object_manager.get_scene_objects(),
             robot=RobotState(
                 status=self.robot.status,
-                end_effector_position=self.robot.get_end_effector_position(),
+                end_effector_position=end_effector_position,
+                joint_positions=self.robot.get_joint_positions(),
+                end_effector_orientation=end_effector_orientation,
+                gripper_open=self.robot.gripper_open,
                 holding_object_id=self.robot.holding_object_id,
             ),
             execution=execution or ExecutionState(),
+            ik_target=self.robot.ik_target,
+            ik_error=self.robot.ik_error,
+            collision_pairs=self.robot.collision_pairs,
+            last_error=self.robot.last_error,
         )
 
     def shutdown(self) -> None:
         if self.client_id is not None:
             p.disconnect(self.client_id)
         self.client_id = None
-

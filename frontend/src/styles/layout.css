@@ -57,15 +57,27 @@
   display: grid;
   grid-template-columns: minmax(420px, 1.45fr) minmax(330px, 0.8fr);
   grid-template-areas:
-    "camera command"
-    "path object"
+    "sim command"
+    "sim object"
     "log log";
   gap: 14px;
   margin-top: 14px;
 }
 
+.sim-region {
+  grid-area: sim;
+  display: grid;
+  align-content: start;
+  gap: 14px;
+}
+
 .camera-region {
   grid-area: camera;
+}
+
+.sim-region .camera-region,
+.sim-region .path-region {
+  grid-area: auto;
 }
 
 .command-region {
@@ -92,9 +104,8 @@
   .workspace {
     grid-template-columns: 1fr;
     grid-template-areas:
-      "camera"
+      "sim"
       "command"
-      "path"
       "object"
       "log";
   }
@@ -104,4 +115,3 @@
     flex-direction: column;
   }
 }
-

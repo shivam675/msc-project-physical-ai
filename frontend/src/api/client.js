@@ -14,9 +14,11 @@ async function request(path, options = {}) {
 
 export const api = {
   world: () => request("/api/world"),
-  plan: (command) => request("/api/command/plan", { method: "POST", body: JSON.stringify({ command }) }),
+  plan: (command, sceneObjects, robotState) => request("/api/command/plan", { method: "POST", body: JSON.stringify({ command, scene_objects: sceneObjects, robot_state: robotState }) }),
   execute: (taskId) => request("/api/command/execute", { method: "POST", body: JSON.stringify({ task_id: taskId }) }),
   reset: () => request("/api/sim/reset", { method: "POST" }),
   randomize: () => request("/api/sim/randomize", { method: "POST" }),
+  ollamaSettings: () => request("/api/settings/ollama"),
+  updateOllamaSettings: (settings) => request("/api/settings/ollama", { method: "POST", body: JSON.stringify(settings) }),
+  testOllama: () => request("/api/settings/ollama/test", { method: "POST" }),
 };
-

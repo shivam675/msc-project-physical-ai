@@ -32,7 +32,13 @@ export function PlanPanel({ parsed, plan, activeStepIndex }) {
           </li>
         ))}
       </ol>
+      {plan?.planner_notes?.length > 0 && (
+        <div className="plan-notes">
+          {plan.planner_notes.map((note, index) => (
+            <p key={`${note}-${index}`}>{note}</p>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
-

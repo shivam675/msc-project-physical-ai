@@ -18,9 +18,9 @@ async def sim_ws(websocket: WebSocket) -> None:
             last_index = new_index
             for event in events:
                 await websocket.send_json(event.model_dump())
-            world = state.world.get_world_state(state.execution_state()).model_dump()
+            execution = state.execution_state()
+            world = state.world.get_world_state(execution).model_dump()
             await websocket.send_json({"type": "world_update", "world": world})
-            await asyncio.sleep(0.25)
+            await asyncio.sleep(0.05 if execution.active else 0.25)
     except WebSocketDisconnect:
         return
-

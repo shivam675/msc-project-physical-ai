@@ -14,6 +14,8 @@ class PrimitiveExecutor:
         self.task_id: str | None = None
         self.step_index: int | None = None
         self._pending_place_position: tuple[float, float, float] | None = None
+        self._held_object_offset: tuple[float, float, float] | None = None
+        self._recently_released_object_id: str | None = None
 
     def execute(self, plan: TaskPlan) -> None:
         with self._lock:
@@ -38,6 +40,9 @@ class PrimitiveExecutor:
                 self.active = False
                 self.task_id = None
                 self.step_index = None
+                self._pending_place_position = None
+                self._held_object_offset = None
+                self._recently_released_object_id = None
 
     def _run_step(self, step: PrimitiveStep) -> None:
         assert self.world.robot is not None and self.world.object_manager is not None
@@ -53,18 +58,69 @@ class PrimitiveExecutor:
             body_id = objects.body_id_for(step.object_id)
             if body_id is None:
                 raise RuntimeError(f"Object {step.object_id} not found.")
+            objects.set_object_dynamic(step.object_id, True)
             robot.attach_object(step.object_id, body_id)
+            obj = objects.get_object(step.object_id)
+            if obj is not None:
+                ee = robot.get_end_effector_position()
+                self._held_object_offset = tuple(obj.position[index] - ee[index] for index in range(3))
+            self._recently_released_object_id = None
         elif step.name == "detach_object":
-            held_object_id = robot.holding_object_id
+            self._recently_released_object_id = robot.holding_object_id
             robot.detach_object()
-            if held_object_id and self._pending_place_position is not None:
-                objects.set_object_pose(held_object_id, self._pending_place_position)
-                self._pending_place_position = None
+            if self._recently_released_object_id:
+                objects.set_object_dynamic(self._recently_released_object_id, False)
+            self._pending_place_position = None
+            self._held_object_offset = None
         elif step.position is not None:
-            ok = robot.move_to_pose(step.position)
+            target_position = self._end_effector_target_for_step(step)
+            ok = robot.move_to_pose(
+                target_position,
+                obstacles=self._collision_obstacles(),
+                allowed_body_ids=self._allowed_collision_bodies(step),
+            )
             if not ok:
-                raise RuntimeError(f"IK movement missed target for {step.name}.")
+                raise RuntimeError(robot.last_error or f"IK movement missed target for {step.name}.")
             if step.name == "move_to_place_pose" and robot.holding_object_id:
                 self._pending_place_position = step.position
         elif step.name == "wait":
             return
+
+    def _end_effector_target_for_step(self, step: PrimitiveStep) -> tuple[float, float, float]:
+        assert step.position is not None and self.world.robot is not None
+        if step.name == "move_to_place_pose" and self.world.robot.holding_object_id:
+            current_offset = self._current_held_object_offset()
+            if current_offset is not None:
+                return tuple(step.position[index] - current_offset[index] for index in range(3))
+        return step.position
+
+    def _current_held_object_offset(self) -> tuple[float, float, float] | None:
+        assert self.world.robot is not None and self.world.object_manager is not None
+        held = self.world.robot.holding_object_id
+        if not held:
+            return self._held_object_offset
+        obj = self.world.object_manager.get_object(held)
+        if obj is None:
+            return self._held_object_offset
+        ee = self.world.robot.get_end_effector_position()
+        return tuple(obj.position[index] - ee[index] for index in range(3))
+
+    def _collision_obstacles(self) -> dict[str, int]:
+        assert self.world.object_manager is not None
+        obstacles = {f"object:{obj_id}": body_id for obj_id, body_id in self.world.object_manager.body_ids.items()}
+        if self.world.table_id is not None:
+            obstacles["table"] = self.world.table_id
+        return obstacles
+
+    def _allowed_collision_bodies(self, step: PrimitiveStep) -> set[int]:
+        assert self.world.robot is not None and self.world.object_manager is not None
+        allowed_ids = set()
+        for obj_id in (self.world.robot.holding_object_id, step.object_id, self._recently_released_object_id):
+            if not obj_id:
+                continue
+            body_id = self.world.object_manager.body_id_for(obj_id)
+            if body_id is not None:
+                allowed_ids.add(body_id)
+        if step.name not in {"retreat", "detach_object"}:
+            self._recently_released_object_id = None
+        return allowed_ids
